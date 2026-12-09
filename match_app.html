@@ -376,7 +376,7 @@ html[data-theme="cool-slate"] {
 <div class="top-bar">
 	<button class="btn-generate" id="btnGenerate">결과 생성 🚀</button>
 	<button class="btn-reset" id="btnReset" title="모든 이름 칸을 비웁니다">초기화 🧹</button>
-	<button class="btn-reset" id="btnRefreshTier" title="선수 티어 정보를 다시 가져옵니다 (탬퍼몽키 브릿지 필요)">🔄 티어정보</button>
+	<button class="btn-reset" id="btnRefreshTier" title="선수 티어/종족 정보를 다시 가져옵니다">🔄 티어정보</button>
 	<label class="chk-3char" for="chk3Char" title="이름이 한글 2글자면 가운데에 공백을 넣어줍니다">
 		<input type="checkbox" id="chk3Char"> 3글자폼
 	</label>
@@ -493,62 +493,51 @@ html[data-theme="cool-slate"] {
 
 <script>
 // ==========================================
-// 0. EloBoard 티어 연동 (탬퍼몽키 브릿지 전용, 개인 사용)
+// 0. 선수 티어/종족 연동 (starcraft-player.json)
 // ==========================================
-const TIER_CACHE_KEY = 'eloboardTierCache';
+const PLAYER_JSON_URL = 'https://free-9662.github.io/entry/starcraft-player.json';
+const TIER_CACHE_KEY = 'starcraftPlayerCache';
 const TIER_CACHE_TTL = 10 * 60 * 60 * 1000; // 10시간 캐시
-const TIER_WAIT_TIMEOUT_MS = 20000;    // 탬퍼몽키 응답 대기 시간 (부족한 선수 추가 조회 시간 포함)
 
-// 탬퍼몽키 브릿지 스크립트가 쏴주는 'eloboard-tiers-loaded' 이벤트를 기다림
-function waitForTampermonkeyTierData(timeoutMs = TIER_WAIT_TIMEOUT_MS) {
-	return new Promise((resolve) => {
-		let done = false;
-		const handler = (e) => {
-			if (done) return;
-			done = true;
-			document.removeEventListener('eloboard-tiers-loaded', handler);
-			resolve(e.detail);
-		};
-		document.addEventListener('eloboard-tiers-loaded', handler);
-		// 브릿지가 이미 한 번 전달을 끝냈더라도 다시 가져오도록 요청 (갱신 버튼용)
-		document.dispatchEvent(new CustomEvent('eloboard-tiers-request'));
-		setTimeout(() => {
-			if (!done) {
-				done = true;
-				document.removeEventListener('eloboard-tiers-loaded', handler);
-				resolve(null); // 탬퍼몽키 미설치/미응답
-			}
-		}, timeoutMs);
-	});
+// JSON의 playerList에서 이름 -> {tier, race} 매핑만 뽑아 가볍게 만든다.
+function extractPlayers(json) {
+	const list = Array.isArray(json?.playerList) ? json.playerList : [];
+	return list
+		.filter(p => p && p.name && p.enabled !== false && p.activated !== false)
+		.map(p => ({ name: String(p.name).trim(), tier: p.tier, race: p.race }));
 }
 
 async function fetchTierData(forceRefresh = false) {
-	if (!forceRefresh) {
+	let cachedData = null;
+	try {
 		const cached = localStorage.getItem(TIER_CACHE_KEY);
 		if (cached) {
-			try {
-				const { time, data } = JSON.parse(cached);
-				if (Date.now() - time < TIER_CACHE_TTL) return data;
-			} catch (e) {}
+			const { time, data } = JSON.parse(cached);
+			cachedData = data;
+			if (!forceRefresh && Date.now() - time < TIER_CACHE_TTL) return data;
 		}
+	} catch (e) {}
+
+	try {
+		const url = forceRefresh ? `${PLAYER_JSON_URL}?t=${Date.now()}` : PLAYER_JSON_URL;
+		const res = await fetch(url, { cache: forceRefresh ? 'no-store' : 'default' });
+		if (!res.ok) throw new Error(`HTTP ${res.status}`);
+		const data = extractPlayers(await res.json());
+		try {
+			localStorage.setItem(TIER_CACHE_KEY, JSON.stringify({ time: Date.now(), data }));
+		} catch (e) {}
+		return data;
+	} catch (e) {
+		if (cachedData) return cachedData; // 네트워크 실패 시 만료된 캐시라도 사용
+		throw e;
 	}
-	const data = await waitForTampermonkeyTierData();
-	if (!data) {
-		throw new Error('탬퍼몽키 브릿지 응답 없음 (스크립트 설치/활성화 여부 확인)');
-	}
-	localStorage.setItem(TIER_CACHE_KEY, JSON.stringify({ time: Date.now(), data }));
-	return data;
 }
 
 // 이름 -> {tier, race} 매핑 생성
-function buildPlayerMap(tierData) {
+function buildPlayerMap(players) {
 	const map = new Map();
-	if (!tierData || !Array.isArray(tierData.tiers)) return map;
-	tierData.tiers.forEach(tier => {
-		tier.players.forEach(p => {
-			map.set(p.name, { tier: tier.key, race: p.race });
-		});
-	});
+	if (!Array.isArray(players)) return map;
+	players.forEach(p => map.set(p.name, { tier: p.tier, race: p.race }));
 	return map;
 }
 
@@ -606,7 +595,7 @@ class MatchApp {
 		this.matchMap = new Map();
 		this.lineMap = new Map();
 		this.saveTimer = null;
-		this.playerMap = new Map(); // EloBoard 이름 -> {tier, race}
+		this.playerMap = new Map(); // 선수 이름 -> {tier, race}
 
 		this.dragInfo = {
 			type: null,
@@ -659,7 +648,7 @@ class MatchApp {
 		this.state.lineMatches.forEach(l => this.lineMap.set(l.id, l));
 	}
 
-	// EloBoard 티어 데이터 로드 (탬퍼몽키 브릿지 경유)
+	// starcraft-player.json 에서 티어/종족 데이터 로드
 	async loadTierData(forceRefresh = false) {
 		try {
 			const data = await fetchTierData(forceRefresh);
