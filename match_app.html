@@ -668,7 +668,7 @@ class MatchApp {
 	// 티어 값 정규화: 0~8은 그대로, god/king/jack/joker/spade 등 그 외는 전부 0
 	normalizeTier(key) {
 		const t = String(key ?? '').trim();
-		return /^[0-8]$/.test(t) ? t : '0';
+		return /^[0-8B]$/.test(t) ? t : '0';
 	}
 
 	formatWithTier(rawName) {
@@ -1022,8 +1022,13 @@ class MatchApp {
 			if (this.dragInfo.type === 'ROW') {
 				const draggingRow = container.querySelector('.dragging');
 				const afterElement = this.getDragAfterElement(container, selector, e.clientY);
-				if (afterElement == null) container.appendChild(draggingRow);
-				else container.insertBefore(draggingRow, afterElement);
+				if (afterElement == null) {
+					// 맨 아래로 끌면 '첫 번째 숨김 줄' 앞(= 보이는 줄의 맨 끝)에 넣는다
+					const firstHidden = [...container.children].find(el => el !== draggingRow && el.style.display === 'none');
+					container.insertBefore(draggingRow, firstHidden || null);
+				} else {
+					container.insertBefore(draggingRow, afterElement);
+				}
 			}
 		};
 
