@@ -468,7 +468,7 @@ html[data-theme="cool-slate"] {
 		<div class="player-box" draggable="true" data-role="p2-box">
 			<input type="text" class="p2-input">
 		</div>
-		<span>🌐</span>
+		<span>🌎</span>
 		<input type="text" class="map-input">
 		<button class="btn-clear" title="내용 삭제">❌</button>
 	</div>
@@ -1178,7 +1178,7 @@ class MatchApp {
 			const rightName = this.formatWithTier(swap ? m.p1 : m.p2);
 			const leftText = leftName ? `${leftName} ` : '';
 			const rightText = rightName ? ` ${rightName}` : '';
-			const mapText = m.map ? `🌐 ${m.map}` : '🌐';
+			const mapText = m.map ? `🌎 ${m.map}` : '🌎';
 
 			const numGap = this.state.useNumSpace ? ' ' : '';
 			matchLines.push(`${numIcon}${numGap}${leftText}${vsSymbol}${rightText} ${mapText}`);
