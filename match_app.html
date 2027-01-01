@@ -1425,3 +1425,32 @@ const app = new MatchApp();
 
 </body>
 </html>
+
+/*
+
+// ====================================
+// 맵 목록 다운로드
+// ====================================
+
+https://eloboard.com/api/maps
+
+fetch('/api/maps').then(r => r.json()).then(d => {
+	const byName = new Map();
+	for (const m of d) {
+		let name = String(m.name ?? '').replace(/\s+/g, '');
+		// 한글이 있는 이름만 특수문자·영어 제거 (숫자는 유지)
+		if (/[가-힣]/.test(name)) name = name.replace(/[^가-힣0-9]/g, '');
+		if (!name) continue;
+		// 같아진 이름은 하나로 합침
+		const item = byName.get(name) ?? { name };
+		if (m.entry_pool) item.entry_pool = true;
+		byName.set(name, item);
+	}
+	const a = document.createElement('a');
+	a.href = URL.createObjectURL(new Blob([JSON.stringify([...byName.values()])], { type: 'application/json' }));
+	a.download = 'maps.json';
+	a.click();
+	console.log(`원본 ${d.length}개 → 저장 ${byName.size}개`);
+});
+
+*/
