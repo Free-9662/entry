@@ -1421,20 +1421,15 @@ const app = new MatchApp();
 		});
 	});
 })();
-</script>
-
-</body>
-</html>
 
 /*
 
-// ====================================
+// ========================================
 // 맵 목록 다운로드
-// ====================================
+// https://eloboard.com/api/maps?limit=400
+// ========================================
 
-https://eloboard.com/api/maps
-
-fetch('/api/maps').then(r => r.json()).then(d => {
+fetch('/api/maps?limit=400').then(r => r.json()).then(d => {
 	const byName = new Map();
 	for (const m of d) {
 		let name = String(m.name ?? '').replace(/\s+/g, '');
@@ -1454,3 +1449,7 @@ fetch('/api/maps').then(r => r.json()).then(d => {
 });
 
 */
+</script>
+
+</body>
+</html>
