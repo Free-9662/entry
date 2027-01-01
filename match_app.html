@@ -1243,41 +1243,82 @@ class MatchApp {
 const app = new MatchApp();
 
 // ==========================================
-// 이름 자동완성 (기본 대진, 최대 5명)
+// 자동완성: 선수 이름 + 맵 (기본 대진, 최대 5개)
 // ==========================================
 (function() {
 	const MAX = 5;
+	const MAP_URL = 'https://eloboard.com/api/maps';
+	const MAP_CACHE_KEY = 'eloboardMapCache';
+	const MAP_CACHE_TTL = 10 * 60 * 60 * 1000; // 10시간
 	const JONG = 'ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ';
+
 	const list = document.createElement('ul');
 	list.className = 'ac-list';
 	list.hidden = true;
 	document.body.appendChild(list);
 
-	let input = null, names = [], active = 0;
+	let input = null, items = [], active = 0, maps = [];
 
-	// 자모 단위로 분해해서 비교 (한글 조합 중이거나 초성만 쳐도 이어지게)
-	const toKey = s => s.normalize('NFD')
+	// ---------- 맵 불러오기 ----------
+	async function loadMaps(force = false) {
+		let cached = null;
+		try { cached = JSON.parse(localStorage.getItem(MAP_CACHE_KEY)); } catch (e) {}
+		if (cached) maps = cached.data;
+		if (!force && cached && Date.now() - cached.time < MAP_CACHE_TTL) return;
+
+		try {
+			const res = await fetch(MAP_URL, { cache: force ? 'no-store' : 'default' });
+			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			const byName = new Map(); // 빈칸 제거 후 같은 이름은 하나로 합침
+			for (const m of await res.json()) {
+				const name = String(m.name ?? '').replace(/\s+/g, '');
+				if (!name) continue;
+				const pool = !!m.entry_pool || !!byName.get(name)?.pool;
+				byName.set(name, { name, pool, note: m.players ? `${m.players}인` : '' });
+			}
+			maps = [...byName.values()];
+			try {
+				localStorage.setItem(MAP_CACHE_KEY, JSON.stringify({ time: Date.now(), data: maps }));
+			} catch (e) {}
+			console.log(`✅ 맵 ${maps.length}개 로드 완료`);
+		} catch (e) {
+			console.warn('⚠️ 맵 목록 로드 실패:', e.message);
+		}
+	}
+
+	// ---------- 검색 ----------
+	// 빈칸 제거 + 자모 분해 (한글 조합 중이거나 다음 초성만 쳐도 이어지게)
+	const toKey = s => s.replace(/\s+/g, '').normalize('NFD')
 		.replace(/[\u11A8-\u11C2]/g, c => JONG[c.charCodeAt(0) - 0x11A8])
 		.normalize('NFKD')
 		.toLowerCase();
 
-	const isNameInput = el => el.matches('.p1-input, .p2-input');
+	const players = () => [...app.playerMap].map(([name, info]) =>
+		({ name, note: `${app.normalizeTier(info.tier)}${info.race ?? ''}` }));
 
-	function hide() {
-		list.hidden = true;
-		names = [];
+	function sourceOf(el) {
+		if (el.matches('.p1-input, .p2-input')) return players;
+		if (el.matches('.map-input')) return () => maps;
+		return null;
 	}
 
-	function search(text) {
-		const q = toKey(text.trim());
+	function search(source, text) {
+		const q = toKey(text);
 		if (!q) return [];
-		return [...app.playerMap.keys()]
-			.map(name => ({ name, pos: toKey(name).indexOf(q) }))
+		return source()
+			.map(item => ({ ...item, pos: toKey(item.name).indexOf(q) }))
 			.filter(x => x.pos !== -1)
-			// 앞글자부터 맞는 이름을 먼저
-			.sort((a, b) => (a.pos > 0) - (b.pos > 0) || a.name.localeCompare(b.name, 'ko'))
-			.slice(0, MAX)
-			.map(x => x.name);
+			// 앞글자 일치 → 현재 맵풀 → 가나다순
+			.sort((a, b) => (a.pos > 0) - (b.pos > 0)
+				|| !!b.pool - !!a.pool
+				|| a.name.localeCompare(b.name, 'ko'))
+			.slice(0, MAX);
+	}
+
+	// ---------- 드롭다운 ----------
+	function hide() {
+		list.hidden = true;
+		items = [];
 	}
 
 	function highlight() {
@@ -1285,21 +1326,21 @@ const app = new MatchApp();
 	}
 
 	function show(el) {
+		const source = sourceOf(el);
+		if (!source) return;
 		input = el;
-		input.autocomplete = 'off';
-		names = search(el.value);
-		// 결과가 없거나 이미 정확히 입력한 한 명뿐이면 숨김
-		if (!names.length || (names.length === 1 && names[0] === el.value.trim())) return hide();
+		el.autocomplete = 'off';
+		items = search(source, el.value);
+		if (!items.length || (items.length === 1 && items[0].name === el.value)) return hide();
 
 		active = 0;
-		list.replaceChildren(...names.map(name => {
-			const info = app.playerMap.get(name);
+		list.replaceChildren(...items.map(item => {
 			const li = document.createElement('li');
 			const label = document.createElement('span');
-			const tier = document.createElement('small');
-			label.textContent = name;
-			tier.textContent = `${app.normalizeTier(info.tier)}${info.race ?? ''}`;
-			li.append(label, tier);
+			const note = document.createElement('small');
+			label.textContent = item.name;
+			note.textContent = item.note;
+			li.append(label, note);
 			return li;
 		}));
 		highlight();
@@ -1318,39 +1359,42 @@ const app = new MatchApp();
 		hide();
 	}
 
+	// ---------- 이벤트 ----------
 	const box = app.dom.matchList;
-	box.addEventListener('input', e => { if (isNameInput(e.target)) show(e.target); });
-	box.addEventListener('focusin', e => { if (isNameInput(e.target)) show(e.target); });
+	box.addEventListener('input', e => show(e.target));
+	box.addEventListener('focusin', e => show(e.target));
 	box.addEventListener('focusout', hide);
 	box.addEventListener('dragstart', hide);
 
 	box.addEventListener('keydown', e => {
-		if (list.hidden || !isNameInput(e.target)) return;
+		if (list.hidden || !sourceOf(e.target)) return;
 
 		if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
 			e.preventDefault();
 			if (e.isComposing) return;
 			const step = e.key === 'ArrowDown' ? 1 : -1;
-			active = (active + step + names.length) % names.length;
+			active = (active + step + items.length) % items.length;
 			highlight();
 		} else if (e.key === 'Enter') {
 			e.preventDefault();
-			const target = e.target, name = names[active];
+			const target = e.target, name = items[active].name;
 			setTimeout(() => choose(target, name)); // 한글 조합이 끝난 뒤 입력
 		} else if (e.key === 'Escape' || e.key === 'Tab') {
 			hide();
 		}
 	});
 
-	// 마우스 선택 (mousedown에서 막아야 입력칸 포커스가 유지됨)
 	list.addEventListener('mousedown', e => {
 		e.preventDefault();
 		const li = e.target.closest('li');
-		if (li) choose(input, names[[...list.children].indexOf(li)]);
+		if (li) choose(input, items[[...list.children].indexOf(li)].name);
 	});
 
 	app.dom.tabBasic.parentElement.addEventListener('scroll', hide);
 	window.addEventListener('resize', hide);
+	app.dom.btnRefreshTier.addEventListener('click', () => loadMaps(true));
+
+	loadMaps();
 })();
 
 // ==========================================
